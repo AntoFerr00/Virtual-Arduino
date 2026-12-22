@@ -27,6 +27,25 @@ export interface BoardElectrical {
   gpioName(pin: number): string;
   maxInputVoltage(pin: number): number;
   overVoltageNote?(pin: number): string;
+  // Custom boards: a bare microcontroller, which only works once the board powers it.
+  mcu?: McuModel;
+  // Standard supply an external wire on this pin carries, for the colour of the wire.
+  supply?(id: string): 'gnd' | '5v' | '3v3' | undefined;
+}
+
+export interface McuModel {
+  compId: string;
+  name: string; // "U1 (ESP32-S3-WROOM-1)"
+  vMin: number; // brown-out
+  vMax: number;
+  vAbsMax: number;
+  iRun: number;
+  resetName: string; // EN / RESET
+  resetPullup?: number; // internal, ohm
+  boot?: { pin: number; name: string }; // strapping pin: low at reset = download mode
+  adcRatiometric?: boolean; // the ADC reference is the supply (AVR), not a fixed voltage
+  inputOnly?: number[];
+  connected: number[]; // GPIOs that reach something on the board
 }
 
 // ---------------------------------------------------------------------------

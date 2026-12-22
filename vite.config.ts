@@ -16,13 +16,15 @@ function arduinoRunner(): Plugin {
         onConsole: (text: string) => server.ws.send('arduino:console', text),
         onIpc: (msg: unknown) => server.ws.send('arduino:ipc', msg),
       })
-      server.ws.on('arduino:compile', async (data: { id: number; code: string; board?: string }, client) => {
-        const result = await runner.compileAndRun(data.code, data.board)
+      server.ws.on('arduino:compile', async (data: { id: number; code: string; board?: string; hold?: boolean }, client) => {
+        const result = await runner.compileAndRun(data.code, data.board, data.hold)
         client.send('arduino:result', { id: data.id, ...result })
       })
       server.ws.on('arduino:stop', () => {
         if (runner.stop()) server.ws.send('arduino:console', '> Process stopped by user.\n')
       })
+      server.ws.on('arduino:halt', () => runner.halt())
+      server.ws.on('arduino:start', () => runner.start())
       server.ws.on('arduino:input', (msg: unknown) => runner.sendInput(msg))
       server.httpServer?.on('close', () => runner.stop())
     },

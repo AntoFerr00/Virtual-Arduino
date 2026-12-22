@@ -37,10 +37,14 @@ const runner = createRunner({
   onIpc: (msg) => mainWindow.webContents.send('ipc-message', msg),
 });
 
-ipcMain.handle('compile-and-run', (event, code, board) => runner.compileAndRun(code, board));
+ipcMain.handle('compile-and-run', (event, code, board, hold) => runner.compileAndRun(code, board, hold));
 
 ipcMain.handle('stop-run', () => {
   if (runner.stop()) mainWindow.webContents.send('console-output', '> Process stopped by user.\n');
 });
+
+// Custom boards: the sketch only runs while the simulated microcontroller does.
+ipcMain.on('halt-sketch', () => runner.halt());
+ipcMain.on('start-sketch', () => runner.start());
 
 ipcMain.on('send-input', (event, msg) => runner.sendInput(msg));

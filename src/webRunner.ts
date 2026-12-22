@@ -17,12 +17,14 @@ export function installWebRunner() {
   };
 
   window.electronAPI = {
-    compileAndRun: (code: string, board?: string) => new Promise(resolve => {
+    compileAndRun: (code: string, board?: string, hold?: boolean) => new Promise(resolve => {
       const id = ++nextId;
       pending.set(id, resolve);
-      hot.send('arduino:compile', { id, code, board });
+      hot.send('arduino:compile', { id, code, board, hold });
     }),
     stopRun: async () => hot.send('arduino:stop'),
+    haltSketch: () => hot.send('arduino:halt'),
+    startSketch: () => hot.send('arduino:start'),
     sendInput: (msg: unknown) => hot.send('arduino:input', msg),
     onConsoleOutput: (callback: (text: string) => void) => subscribe('arduino:console', callback),
     onIpcMessage: (callback: (msg: any) => void) => subscribe('arduino:ipc', callback),

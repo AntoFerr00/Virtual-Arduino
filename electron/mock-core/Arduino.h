@@ -6,7 +6,9 @@
 //   (default)             Arduino UNO Q             (ABX00162, STM32U585 MCU side)
 //   -DBOARD_NANO_ESP32    Arduino Nano ESP32        (ABX00083, ESP32-S3)
 //   -DBOARD_XIAO_ESP32C3  Seeed Studio XIAO ESP32C3 (ESP32-C3)
-// Both ESP32 boards also get MOCK_ESP32: LEDC PWM, Serial0, the 12-bit ADC and the mock ESP32
+//   -DBOARD_ESP32S3 / -DBOARD_ESP32C3 / -DBOARD_ESP32   bare modules on a custom board
+//   -DBOARD_ATMEGA328P    bare ATmega328P on a custom board, with the UNO pin numbers
+// The ESP32 ones also get MOCK_ESP32: LEDC PWM, Serial0, the 12-bit ADC and the mock ESP32
 // libraries (ESP32Servo.h, Preferences.h).
 
 #include <string>
@@ -41,7 +43,7 @@
 #define OCT 8
 #define BIN 2
 
-#if defined(BOARD_NANO_ESP32) || defined(BOARD_XIAO_ESP32C3)
+#if defined(BOARD_NANO_ESP32) || defined(BOARD_XIAO_ESP32C3) || defined(BOARD_ESP32S3) || defined(BOARD_ESP32C3) || defined(BOARD_ESP32)
 #define MOCK_ESP32
 #endif
 
@@ -115,6 +117,115 @@
 #define RX 20
 #define SERIAL_8N1 0x800001c
 #define ADC_DEFAULT_BITS 12
+#elif defined(BOARD_ESP32S3)
+// ---- Bare modules: pins are GPIO numbers, default buses as in the Arduino-ESP32 "Dev Module"
+// variants. They have no LED_BUILTIN: which pin has an LED depends on the board.
+#define ARDUINO_ESP32S3_DEV
+#define ARDUINO_ARCH_ESP32
+#define ESP32
+#define CONFIG_IDF_TARGET_ESP32S3 1
+#define A0 1
+#define A1 2
+#define A2 3
+#define A3 4
+#define A4 5
+#define A5 6
+#define A6 7
+#define A7 8
+#define A8 9
+#define A9 10
+#define A10 11
+#define A11 12
+#define A12 13
+#define A13 14
+#define A14 15
+#define A15 16
+#define A16 17
+#define A17 18
+#define SDA 8
+#define SCL 9
+#define SS 10
+#define MOSI 11
+#define SCK 12
+#define MISO 13
+#define TX 43
+#define RX 44
+#define SERIAL_8N1 0x800001c
+#define ADC_DEFAULT_BITS 12
+#elif defined(BOARD_ESP32C3)
+#define ARDUINO_ESP32C3_DEV
+#define ARDUINO_ARCH_ESP32
+#define ESP32
+#define CONFIG_IDF_TARGET_ESP32C3 1
+#define A0 0
+#define A1 1
+#define A2 2
+#define A3 3
+#define A4 4
+#define A5 5
+#define SDA 8
+#define SCL 9
+#define SCK 4
+#define MISO 5
+#define MOSI 6
+#define SS 7
+#define TX 21
+#define RX 20
+#define SERIAL_8N1 0x800001c
+#define ADC_DEFAULT_BITS 12
+#elif defined(BOARD_ESP32)
+#define ARDUINO_ESP32_DEV
+#define ARDUINO_ARCH_ESP32
+#define ESP32
+#define CONFIG_IDF_TARGET_ESP32 1
+#define A0 36
+#define A3 39
+#define A4 32
+#define A5 33
+#define A6 34
+#define A7 35
+#define A10 4
+#define A11 0
+#define A12 2
+#define A13 15
+#define A14 13
+#define A15 12
+#define A16 14
+#define A17 27
+#define A18 25
+#define A19 26
+#define SDA 21
+#define SCL 22
+#define SS 5
+#define MOSI 23
+#define MISO 19
+#define SCK 18
+#define TX 1
+#define RX 3
+#define SERIAL_8N1 0x800001c
+#define ADC_DEFAULT_BITS 12
+#elif defined(BOARD_ATMEGA328P)
+// ---- Bare ATmega328P ------------------------------------------------------------
+// The app reports analog inputs as a share of VCC, the ADC's default reference.
+#define ARDUINO_AVR_UNO
+#define ARDUINO_ARCH_AVR
+#define __AVR_ATmega328P__
+#define LED_BUILTIN 13
+#define A0 14
+#define A1 15
+#define A2 16
+#define A3 17
+#define A4 18
+#define A5 19
+#define A6 20
+#define A7 21
+#define SDA 18
+#define SCL 19
+#define SS 10
+#define MOSI 11
+#define MISO 12
+#define SCK 13
+#define ADC_DEFAULT_BITS 10
 #else
 // ---- Arduino UNO Q ------------------------------------------------------------
 #define ARDUINO_UNO_Q

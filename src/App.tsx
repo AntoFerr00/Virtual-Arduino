@@ -1,13 +1,16 @@
-import { useState, useEffect, useRef, useMemo, type MutableRefObject } from 'react';
+import { lazy, useState, useEffect, useRef, useMemo, type MutableRefObject } from 'react';
 import Editor from '@monaco-editor/react';
 import Board3D from './Board3D';
-import { BOARDS, BoardId, boardOf } from './boards';
+import { BOARDS, BoardDef, BoardId, CUSTOM_BOARD, boardOf } from './boards';
 import { CircuitSimulator, SimOutput, PinDrive, SimWarning, displayNames } from './circuit/simulator';
 import { PIN_MODE } from './circuit/board';
 import { DEFAULT_VALUES } from './circuit/components';
-import { PropertiesPanel, WarningsPanel, WirePanel, visualSignature, useBuzzerSound } from './CircuitPanels';
+import { CustomBoardPanel, PropertiesPanel, WarningsPanel, WirePanel, visualSignature, useBuzzerSound } from './CircuitPanels';
 import { endpointKind, defaultWireColor } from './wireColors';
 import type { SimCircuit } from './pcb/fromCircuit.ts';
+import type { CustomBoard } from './pcb/simulate.ts';
+
+const SimBoard = lazy(() => import('./pcb/SimBoard.tsx'));
 
 declare global {
   interface Window {
@@ -17,7 +20,11 @@ declare global {
 
 export type CompType = 'LED' | 'Button' | 'Resistor' | 'Capacitor' | 'Inductor' | 'Diode' | 'Transistor' | 'Potentiometer' | 'Switch' | 'Buzzer' | 'Servo' | 'Motor' | 'OLED' | 'Breadboard'
   | 'LiPo' | 'ESC' | 'IMU' | 'ELRS'
-  | 'FSR' | 'NeoPixel' | 'Vibro';
+  | 'FSR' | 'NeoPixel' | 'Vibro'
+  | OnBoardType;
+
+// Parts that only exist soldered on a board made in the PCB designer.
+export type OnBoardType = 'Mcu' | 'UsbPort' | 'Regulator' | 'Charger' | 'Mosfet' | 'Pixel' | 'Fuse' | 'UsbUart';
 
 export interface ExternalComponent {
   id: string;
@@ -28,6 +35,9 @@ export interface ExternalComponent {
   value?: string; // Resistance/capacitance/inductance, or LED colour
   damaged?: boolean; // burnt out by the circuit simulation
   damageNote?: string;
+  // Parts of a custom board:
+  name?: string; // reference designator (R1, U2...)
+  spec?: { pMax?: number; vMax?: number; polarised?: boolean }; // ratings of the actual package
 }
 
 export interface Wire {
@@ -39,11 +49,27 @@ export interface Wire {
   color?: string; // insulation colour; missing in older circuit files (then picked by convention)
 }
 
+// What is on the bench around a main board. The one around the designed board and the one around the
+// ready-made boards are kept apart, so trying a design does not disturb the circuit wired before.
+interface Bench { boardId: BoardDef['id']; components: ExternalComponent[]; wires: Wire[]; code: string }
+type PartState = Pick<ExternalComponent, 'damaged' | 'damageNote'> & { state?: number };
+
+function customDef(c: CustomBoard): BoardDef {
+  const size = Math.max(c.design.board.w, c.design.board.h) / 10;
+  return { id: CUSTOM_BOARD, name: c.name, electrical: c.electrical, pins: c.pins, Model: SimBoard, camera: [0, size + 2.5, size * 1.15 + 3.5], defaultCode: c.example };
+}
+
 // circuitRef: the PCB designer reads the current circuit from here.
-function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircuit | null>; onOpenPcb: () => void }) {
+// simulateRef: the PCB designer hands over the board to simulate here.
+function App({ circuitRef, simulateRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircuit | null>; simulateRef: MutableRefObject<((board: CustomBoard) => void) | null>; onOpenPcb: () => void }) {
   // Main board: what the sketch is compiled for and what the circuit is wired to.
-  const [boardId, setBoardId] = useState<BoardId>('unoq');
-  const board = BOARDS[boardId];
+  const [boardId, setBoardId] = useState<BoardDef['id']>('unoq');
+  const [custom, setCustom] = useState<CustomBoard | null>(null);
+  const customBoard = useMemo(() => custom && customDef(custom), [custom]);
+  const board = boardId === CUSTOM_BOARD ? customBoard ?? BOARDS.unoq : BOARDS[boardId];
+  const active = boardId === CUSTOM_BOARD ? custom : null; // the designed board, while it is on the bench
+  const activeRef = useRef(active);
+  useEffect(() => { activeRef.current = active; }, [active]);
   const boardRef = useRef(board);
   useEffect(() => { boardRef.current = board; }, [board]);
 
@@ -62,18 +88,25 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
   // Circuit States
   const [components, setComponents] = useState<ExternalComponent[]>([]);
   const [wires, setWires] = useState<Wire[]>([]);
+  // Parts soldered on the designed board: the design gives them, only their state changes here.
+  const [partStates, setPartStates] = useState<Record<string, PartState>>({});
+  const soldered = useMemo(() => active?.parts.map(p => ({ ...p, ...partStates[p.id] })) ?? [], [active, partStates]);
+  const everyPart = useMemo(() => [...soldered, ...components], [soldered, components]);
+  const otherBench = useRef<Bench | null>(null); // of the designed board or of the ready-made ones, whichever is not in use
   const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
   const [compToDelete, setCompToDelete] = useState<string | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   
   // To keep track of states synchronously for the IPC closure without dependency hell
-  const wiresRef = useRef<Wire[]>(wires);
-  useEffect(() => { wiresRef.current = wires; }, [wires]);
+  const everyWire = useMemo(() => [...(active?.wires ?? []), ...wires], [active, wires]);
+  const wiresRef = useRef<Wire[]>(everyWire);
+  useEffect(() => { wiresRef.current = everyWire; }, [everyWire]);
 
-  const componentsRef = useRef<ExternalComponent[]>(components);
-  useEffect(() => { componentsRef.current = components; }, [components]);
+  const componentsRef = useRef<ExternalComponent[]>(everyPart);
+  useEffect(() => { componentsRef.current = everyPart; }, [everyPart]);
 
-  circuitRef.current = { boardId, electrical: board.electrical, pinLabel: id => board.pins.find(p => p.id === id)?.label ?? '', components, wires };
+  // With the designed board on the bench this stays the circuit wired before it.
+  if (!active) circuitRef.current = { boardId, electrical: board.electrical, pinLabel: id => board.pins.find(p => p.id === id)?.label ?? '', components, wires };
 
   // Electrical simulation state (refs: read by the simulation loop and the IPC handler)
   const [sim, setSim] = useState<SimOutput | null>(null);
@@ -83,6 +116,9 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
   const lastBusRef = useRef(''); // I2C addresses last sent to the sketch
   const readySentRef = useRef(false); // the sketch's setup() waits for the first full state
   const pixelsRef = useRef(new Map<number, number[]>()); // NeoPixel frames sent by the sketch, by GPIO
+  const i2cPinsRef = useRef<{ sda: number; scl: number } | undefined>(); // given to Wire.begin(sda, scl)
+  // Designed boards: the sketch's process follows the simulated microcontroller (supply, reset).
+  const sketchRef = useRef<'none' | 'held' | 'live'>('none');
   const [writeWithoutOutput, setWriteWithoutOutput] = useState<number[]>([]);
 
   const consoleEndRef = useRef<HTMLDivElement>(null);
@@ -95,10 +131,13 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
     });
 
     const unsubscribeIpc = window.electronAPI.onIpcMessage((msg: any) => {
+      if (sketchRef.current === 'held') return; // sent before the microcontroller stopped
+      if (msg.action === 'wire') { i2cPinsRef.current = { sda: msg.sda, scl: msg.scl }; return; }
       const maxGpio = boardRef.current.electrical.maxGpio;
       if (msg.action === 'pinMode' && msg.pin <= maxGpio) {
         const prev = pinDrivesRef.current.get(msg.pin);
         pinDrivesRef.current.set(msg.pin, { mode: msg.mode, duty: prev?.duty ?? 0, freq: prev?.freq });
+        lastSentRef.current.delete(msg.pin); // the sketch waits for the level in the new mode
       }
       if ((msg.action === 'digitalWrite' || msg.action === 'analogWrite') && msg.pin <= maxGpio) {
         // Header pins: hand the new level to the circuit simulation.
@@ -152,11 +191,11 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
   // and feeds the resulting input-pin levels back to the running sketch.
   useEffect(() => {
     const simulator = new CircuitSimulator();
-    const labelCache = new Map<string, Map<string, string>>();
+    const labelCache = new Map<BoardDef, Map<string, string>>();
     const pinLabel = (id: string) => {
       const b = boardRef.current;
-      let labels = labelCache.get(b.id);
-      if (!labels) { labels = new Map(b.pins.map(p => [p.id, p.label])); labelCache.set(b.id, labels); }
+      let labels = labelCache.get(b);
+      if (!labels) { labels = new Map(b.pins.map(p => [p.id, p.label])); labelCache.set(b, labels); }
       return labels.get(id) ?? '';
     };
     let last = performance.now();
@@ -174,16 +213,31 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
         pins: pinDrivesRef.current,
         running: runningRef.current,
         pixels: pixelsRef.current,
+        i2c: i2cPinsRef.current,
       }, elapsed);
 
+      // A designed board's sketch starts when its microcontroller does, and stops with it.
+      if (sketchRef.current === 'held' && out.mcu === 'run') {
+        clearPins();
+        sketchRef.current = 'live';
+        window.electronAPI.startSketch();
+      } else if (sketchRef.current === 'live' && out.mcu && out.mcu !== 'run') {
+        sketchRef.current = 'held';
+        window.electronAPI.haltSketch();
+        clearPins();
+        setOutput(prev => prev + `> ${boardRef.current.electrical.mcu?.name}: ${out.mcu === 'off' ? 'power lost' : 'reset'}\n`);
+      }
+
       if (out.burnt.length) {
+        const onBoard = out.burnt.filter(b => activeRef.current?.parts.some(p => p.id === b.id));
+        if (onBoard.length) setPartStates(prev => ({ ...prev, ...Object.fromEntries(onBoard.map(b => [b.id, { ...prev[b.id], damaged: true, damageNote: b.reason }])) }));
         setComponents(prev => prev.map(c => {
           const b = out.burnt.find(x => x.id === c.id);
           return b ? { ...c, damaged: true, damageNote: b.reason } : c;
         }));
       }
 
-      if (runningRef.current && window.electronAPI) {
+      if (runningRef.current && window.electronAPI && sketchRef.current !== 'held') {
         const sent = lastSentRef.current;
         for (const [pinStr, r] of Object.entries(out.pins)) {
           const pin = Number(pinStr);
@@ -223,7 +277,7 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
     return () => clearInterval(timer);
   }, []);
 
-  useBuzzerSound(sim, components);
+  useBuzzerSound(sim, everyPart);
 
   useEffect(() => {
     if (consoleEndRef.current) {
@@ -231,9 +285,10 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
     }
   }, [output]);
 
-  const resetPins = () => {
+  const clearPins = () => {
     pinDrivesRef.current = new Map();
     pixelsRef.current = new Map();
+    i2cPinsRef.current = undefined;
     lastSentRef.current = new Map();
     lastBusRef.current = '';
     readySentRef.current = false;
@@ -242,12 +297,17 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
 
   const handleRun = async () => {
     if (isRunning) return;
+    if (active && !active.target) { setOutput('> This board has no microcontroller, so there is no sketch to run. Its circuit is simulated all the same.\n'); return; }
     setOutput('');
-    resetPins();
+    clearPins();
+    sketchRef.current = active?.electrical.mcu ? 'held' : 'none';
     runningRef.current = true;
     setIsRunning(true);
     if (window.electronAPI) {
-      const res = await window.electronAPI.compileAndRun(code, boardId);
+      const hold = sketchRef.current === 'held';
+      sketchRef.current = 'none'; // nothing to start until it is compiled
+      const res = await window.electronAPI.compileAndRun(code, active?.target ?? boardId, hold);
+      if (res.cancelled) return; // stopped while compiling: handleStop has done the rest
       if (!res.success) {
         runningRef.current = false;
         setIsRunning(false);
@@ -257,6 +317,7 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
         lastSentRef.current = new Map();
         lastBusRef.current = '';
         readySentRef.current = false;
+        if (hold) sketchRef.current = 'held';
       }
     }
   };
@@ -267,7 +328,8 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
       await window.electronAPI.stopRun();
     }
     runningRef.current = false;
-    resetPins();
+    sketchRef.current = 'none';
+    clearPins();
     setIsRunning(false);
     setLedState(0);
     setMatrixFrame(Array(8).fill(Array(13).fill(0)));
@@ -301,7 +363,7 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
   };
 
   const handleSaveCircuit = () => {
-    const config = { board: boardId, components, wires };
+    const config = active ? { board: boardId, design: active.design, complete: active.complete, parts: partStates, components, wires } : { board: boardId, components, wires };
     const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -317,17 +379,22 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onload = (event) => {
+      reader.onload = async (event) => {
         if (event.target?.result) {
           try {
             const config = JSON.parse(event.target.result as string);
-            if (config.components && config.wires) {
+            if (config.board === CUSTOM_BOARD && config.design && config.components && config.wires) {
+              const [{ buildCustomBoard }, { readDesign }] = await Promise.all([import('./pcb/simulate.ts'), import('./pcb/edit.ts')]);
+              openCustom(buildCustomBoard(readDesign(JSON.stringify(config.design)), undefined, config.complete !== false), { components: config.components, wires: config.wires, parts: config.parts });
+            } else if (config.components && config.wires) {
               const next = boardOf(config.board);
+              if (active) keepBench();
               if (next.id !== boardId) {
                 if (isRunning) handleStop();
                 if (code === board.defaultCode) setCode(next.defaultCode);
                 setBoardId(next.id);
               }
+              setSelectedCompId(null);
               setComponents(config.components);
               setWires(config.wires);
               setSelectedWireId(null);
@@ -358,7 +425,7 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
     setComponents(prev => [...prev, newComp]);
   };
 
-  const kindOf = (compId: string, pinId: string) => endpointKind(compId, pinId, id => board.electrical.pinRole(id, board.pins.find(p => p.id === id)?.label));
+  const kindOf = (compId: string, pinId: string) => (compId === 'BOARD' && board.electrical.supply?.(pinId)) || endpointKind(compId, pinId, id => board.electrical.pinRole(id, board.pins.find(p => p.id === id)?.label));
 
   // Wires from older circuit files have no colour: pick one by convention, in a stable order.
   const autoWireColors = useMemo(() => {
@@ -389,11 +456,66 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
     });
   };
 
+  // Puts away what is on the bench and hands back the other one.
+  const keepBench = () => {
+    const other = otherBench.current;
+    otherBench.current = { boardId, components, wires, code };
+    return other;
+  };
+
+  // Puts a designed board on the bench. Coming back to the same board after a change keeps the
+  // external parts, the wires to the pads that still exist, and the sketch.
+  const openCustom = (next: CustomBoard, saved?: { components: ExternalComponent[]; wires: Wire[]; parts?: Record<string, PartState> }) => {
+    if (isRunning) handleStop();
+    const ids = new Set(next.parts.map(p => p.id));
+    const again = custom !== null && (custom === next || custom.design.components.some(c => next.design.components.some(n => n.id === c.id)));
+    const bench = active ? { boardId, components, wires, code } : keepBench();
+    const before = again && bench?.boardId === CUSTOM_BOARD ? bench : null;
+    const pins = new Set(next.pins.map(p => p.id));
+    const parts = saved?.components ?? before?.components ?? next.attached.components;
+    const fits = (c: string, p: string) => (c === 'BOARD' ? pins.has(p) : parts.some(x => x.id === c));
+    setComponents(parts);
+    setWires((saved?.wires ?? before?.wires ?? next.attached.wires).filter(w => fits(w.startCompId, w.startPinId) && fits(w.endCompId, w.endPinId)));
+    setPartStates(saved?.parts ?? (before ? Object.fromEntries(Object.entries(partStates).filter(([id]) => ids.has(id))) : {}));
+    // A board made around the one in use before ("From simulator") runs the same sketch.
+    setCode(before && before.code !== custom!.example ? before.code : !active && !again && boardId === next.target ? code : next.example);
+    setSelectedCompId(null);
+    setSelectedWireId(null);
+    setCustom(next);
+    setBoardId(CUSTOM_BOARD);
+    setOutput(`> Board: ${next.name}${next.chip ? `, ${next.chip}` : ''}\n`);
+  };
+  simulateRef.current = openCustom;
+
+  const setSolderedState = (id: string, state: number) => setPartStates(prev => ({ ...prev, [id]: { ...prev[id], state } }));
+
+  // Unrouted connections: simulated as if routed, or left open as on a board made right now.
+  const setComplete = async (complete: boolean) => {
+    if (!custom) return;
+    const { buildCustomBoard } = await import('./pcb/simulate.ts');
+    setCustom(buildCustomBoard(custom.design, custom.analysis, complete));
+  };
+
   // Switching board keeps the parts and the wires whose header pin also exists on the new board.
-  const changeBoard = (id: BoardId) => {
+  const changeBoard = (id: BoardDef['id']) => {
     if (id === boardId) return;
     if (isRunning) handleStop();
+    if (id === CUSTOM_BOARD) { if (custom) openCustom(custom); return; }
     const next = BOARDS[id];
+    if (active) { // back to the circuit that was on the bench before
+      const bench = keepBench();
+      setSelectedCompId(null);
+      if (bench) {
+        const pins = new Set(next.pins.map(p => p.id));
+        setComponents(bench.components);
+        setWires(bench.wires.filter(w => ![[w.startCompId, w.startPinId], [w.endCompId, w.endPinId]].some(([c, p]) => c === 'BOARD' && !pins.has(p))));
+        setCode(bench.boardId !== id && bench.code === BOARDS[bench.boardId as BoardId].defaultCode ? next.defaultCode : bench.code);
+      }
+      setSelectedWireId(null);
+      setBoardId(id);
+      setOutput(`> Board: ${next.name}\n`);
+      return;
+    }
     const valid = new Set(next.pins.map(p => p.id));
     const orphan = (w: Wire) => (w.startCompId === 'BOARD' && !valid.has(w.startPinId)) || (w.endCompId === 'BOARD' && !valid.has(w.endPinId));
     const dropped = wires.filter(orphan).length;
@@ -441,7 +563,7 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
 
   const describeEndpoint = (compId: string, pinId: string) => {
     if (compId === 'BOARD') return `${board.name.replace('Arduino ', '')} ${board.pins.find(p => p.id === pinId)?.label ?? pinId}`;
-    const name = displayNames(components)[compId] ?? compId;
+    const name = displayNames(everyPart)[compId] ?? compId;
     return `${name} (${pinId})`;
   };
 
@@ -461,10 +583,11 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
           <select
             title="Main board: the sketch is compiled for it and the circuit is wired to it"
             value={boardId}
-            onChange={(e) => changeBoard(e.target.value as BoardId)}
+            onChange={(e) => changeBoard(e.target.value as BoardDef['id'])}
             style={{ padding: '8px', borderRadius: '4px', background: '#0b3d40', color: '#fff', border: '1px solid #00979d', fontWeight: 600 }}
           >
             {Object.values(BOARDS).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {custom && <option value={CUSTOM_BOARD}>{custom.name} (your PCB)</option>}
           </select>
           <select 
             style={{ padding: '8px', borderRadius: '4px', background: '#333', color: '#fff', border: '1px solid #555' }}
@@ -559,7 +682,12 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
             Click a wire to change its colour or delete it (right click deletes it).<br/>
             Click a component to edit it, right click to delete it.<br/>
             Right click a pin to remove its wires.
+            {active && <><br/>Hold a button to press it. Click the USB connector to plug the cable in or out.</>}
           </div>
+
+          {active && (
+            <CustomBoardPanel board={active} soldered={soldered} sim={sim} onState={setSolderedState} onComplete={setComplete} onEdit={onOpenPcb} />
+          )}
           
           {selectedWireId && !selectedCompId && (() => {
             const w = wires.find(x => x.id === selectedWireId);
@@ -577,15 +705,18 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
           })()}
 
           {selectedCompId && (() => {
-            const comp = components.find(c => c.id === selectedCompId);
+            const onBoard = soldered.find(c => c.id === selectedCompId);
+            const comp = onBoard ?? components.find(c => c.id === selectedCompId);
             if (!comp) return null;
             return (
               <PropertiesPanel
                 comp={comp}
-                name={displayNames(components)[comp.id]}
+                name={displayNames(everyPart)[comp.id]}
+                soldered={onBoard && active!.design.components.find(c => c.id === comp.id)}
+                onEdit={onOpenPcb}
                 result={sim?.comps[comp.id]}
                 onValue={value => setComponents(prev => prev.map(c => c.id === comp.id ? { ...c, value } : c))}
-                onReplace={() => setComponents(prev => prev.map(c => c.id === comp.id ? { ...c, damaged: false, damageNote: undefined } : c))}
+                onReplace={() => onBoard ? setPartStates(prev => ({ ...prev, [comp.id]: { state: prev[comp.id]?.state } })) : setComponents(prev => prev.map(c => c.id === comp.id ? { ...c, damaged: false, damageNote: undefined } : c))}
                 onDelete={() => requestRemoveComponent(comp.id)}
                 onClose={() => setSelectedCompId(null)}
               />
@@ -636,6 +767,9 @@ function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircui
             rgb1={rgb1} rgb2={rgb2} rgb3={rgb3} rgb4={rgb4}
             components={components}
             wires={wires}
+            custom={active}
+            soldered={soldered}
+            onSolderedState={setSolderedState}
             onWireAdded={onWireAdded}
             onComponentInteract={onComponentInteract}
             onComponentMove={onComponentMove}

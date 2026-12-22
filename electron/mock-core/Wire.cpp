@@ -1,4 +1,5 @@
 #include "Wire.h"
+#include "Arduino.h"
 #include <algorithm>
 #include <mutex>
 #include <set>
@@ -96,6 +97,11 @@ void i2cSetBus(const std::vector<int>& addresses) {
 // ---------------------------------------------------------------------------
 // TwoWire
 // ---------------------------------------------------------------------------
+
+bool TwoWire::begin(int sda, int scl, uint32_t) {
+    if (sda >= 0 && scl >= 0) mockEmitIpc("{\"action\":\"wire\",\"sda\":" + std::to_string(sda) + ",\"scl\":" + std::to_string(scl) + "}");
+    return true;
+}
 
 void TwoWire::beginTransmission(int address) {
     txAddress = address;
