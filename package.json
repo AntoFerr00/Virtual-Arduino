@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "start": "electron .",
-    "test": "node --test tests/pcb.test.mjs",
+    "test": "node --test tests/pcb.test.mjs tests/simulate.test.mjs",
     "pcb:library": "node scripts/build-pcb-library.mjs"
   },
   "dependencies": {

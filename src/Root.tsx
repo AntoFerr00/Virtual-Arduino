@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import App from './App';
 import type { SimCircuit } from './pcb/fromCircuit.ts';
+import type { CustomBoard } from './pcb/simulate.ts';
 
 const PcbDesigner = lazy(() => import('./pcb/PcbDesigner.tsx'));
 
@@ -10,15 +11,16 @@ export default function Root() {
   const [mode, setMode] = useState<'simulator' | 'pcb'>('simulator');
   const [opened, setOpened] = useState(false);
   const circuit = useRef<SimCircuit | null>(null);
+  const simulate = useRef<((board: CustomBoard) => void) | null>(null);
   return (
     <>
       <div style={{ display: mode === 'simulator' ? 'contents' : 'none' }}>
-        <App circuitRef={circuit} onOpenPcb={() => { setOpened(true); setMode('pcb'); }} />
+        <App circuitRef={circuit} simulateRef={simulate} onOpenPcb={() => { setOpened(true); setMode('pcb'); }} />
       </div>
       {opened && (
         <div style={{ display: mode === 'pcb' ? 'contents' : 'none' }}>
           <Suspense fallback={<div className="app-container" style={{ alignItems: 'center', justifyContent: 'center' }}>Loading the PCB designer…</div>}>
-            <PcbDesigner active={mode === 'pcb'} getCircuit={() => circuit.current} onBack={() => setMode('simulator')} />
+            <PcbDesigner active={mode === 'pcb'} getCircuit={() => circuit.current} onBack={() => setMode('simulator')} onSimulate={board => { simulate.current?.(board); setMode('simulator'); }} />
           </Suspense>
         </div>
       )}

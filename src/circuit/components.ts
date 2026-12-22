@@ -1,5 +1,5 @@
 // Electrical parameters of the parts in the component library.
-import { parseValue } from './units';
+import { parseValue } from './units.ts';
 
 export const VT = 0.025852; // thermal voltage at 300 K
 
@@ -140,6 +140,45 @@ export const IMU = { address: 0x68, rLoad: 680, rPullup: 4.7e3, vReg: 3.3, vDrop
 
 // ExpressLRS receiver (ESP8285 + SX1280 behind a 3.3 V LDO): ≈ 60 mA, 3.3 V UART that idles high.
 export const ELRS = { rLoad: 82, vMin: 4.0, vMax: 5.5, vAbsMax: 6.5, vTx: 3.3, rTx: 100, rRx: 1e6, vRxMax: 3.6 };
+
+// ---------------------------------------------------------------------------
+// Parts of custom boards (PCB designer)
+// ---------------------------------------------------------------------------
+
+export interface DiodeModel { is: number; n: number; rs: number; iMax: number }
+export const DIODE_MODELS: Record<string, DiodeModel> = {
+  '1N4007': DIODE, M7: DIODE,
+  '1N4148': { is: 2.5e-9, n: 1.75, rs: 0.6, iMax: 0.2 }, '1N4148W': { is: 2.5e-9, n: 1.75, rs: 0.6, iMax: 0.15 },
+  SS14: { is: 2e-6, n: 1.05, rs: 0.07, iMax: 1 },
+};
+export const diodeOf = (value?: string): DiodeModel => DIODE_MODELS[value ?? ''] ?? DIODE;
+
+// Series regulators: `vdo` + `rdo` x current is the voltage they need to lose, `p` the heat the
+// package gets rid of on a small board before the thermal shutdown.
+export interface RegulatorModel { vOut: number; vdo: number; rdo: number; iMax: number; vInMax: number; iq: number; p: number; enable: boolean }
+export const REGULATORS: Record<string, RegulatorModel> = {
+  'AMS1117-3.3': { vOut: 3.3, vdo: 1.0, rdo: 0.15, iMax: 1.0, vInMax: 15, iq: 0.005, p: 1.2, enable: false },
+  'AP2112K-3.3': { vOut: 3.3, vdo: 0.02, rdo: 0.4, iMax: 0.6, vInMax: 6.5, iq: 55e-6, p: 0.5, enable: true },
+};
+export const regulatorOf = (value?: string): RegulatorModel => REGULATORS[value ?? ''] ?? REGULATORS['AMS1117-3.3'];
+
+// MCP73831-2: constant current (1000 V / R on PROG, 500 mA at most), then constant 4.2 V.
+export const CHARGER = { vOut: 4.2, vMin: 3.75, vAbsMax: 7, iMax: 0.5, iMin: 0.015, gain: 1000, p: 0.6 };
+
+// Logic-level MOSFETs: threshold, transconductance (Rds(on) = 1 / (k x (Vgs - Vt))) and ratings.
+export interface MosfetModel { p: boolean; vt: number; k: number; iMax: number; pMax: number; vgsMax: number }
+export const MOSFETS: Record<string, MosfetModel> = {
+  AO3400A: { p: false, vt: 1.05, k: 10.7, iMax: 5.7, pMax: 0.9, vgsMax: 12 },
+  AO3401A: { p: true, vt: 0.9, k: 5.6, iMax: 4, pMax: 0.9, vgsMax: 12 },
+};
+export const mosfetOf = (value?: string): MosfetModel => MOSFETS[value ?? ''] ?? MOSFETS.AO3400A;
+
+// USB port of a computer or charger: 5 V behind the cable. Over a C-to-C cable the source only
+// turns on when it finds 5.1 kohm to ground on a CC pin (it pulls CC up through 56 kohm).
+export const USB = { v: 5, r: 0.1, iMax: 1.5, rCc: 56e3, vCcMin: 0.2, vCcMax: 0.8 };
+
+export const FUSE = { r: 0.25, rTripped: 5e3 }; // resettable: trips over ~2x its hold current
+export const USB_UART = { rLoad: 400, vMin: 3.0, vMax: 5.5, vAbsMax: 6, rTx: 100 }; // CH340C
 
 export const DEFAULT_VALUES: Partial<Record<string, string>> = {
   Resistor: '220Ω',

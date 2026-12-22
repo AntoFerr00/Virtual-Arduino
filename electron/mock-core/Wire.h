@@ -5,13 +5,15 @@
 #include <cstddef>
 #include <vector>
 
-// I2C master on A4 (SDA) / A5 (SCL). The app tells the sketch which addresses answer on the
-// bus (parts that are powered and wired to A4/A5); everything else NACKs like a real bus.
+// I2C master on the board's default SDA / SCL, or on the pins given to begin(sda, scl) (ESP32). The app tells the sketch which addresses answer on the
+// bus (parts that are powered and wired to those pins); everything else NACKs like a real bus.
 // Simulated devices: MPU-6050 at 0x68 (level and motionless: az = +1 g, no rotation).
 class TwoWire {
 public:
     void begin() {}
     void begin(int address) {} // slave mode: not simulated
+    bool begin(int sda, int scl, uint32_t frequency = 0); // ESP32: any two GPIOs
+    bool setPins(int sda, int scl) { return begin(sda, scl); }
     void end() {}
     void setClock(uint32_t clock) {}
 

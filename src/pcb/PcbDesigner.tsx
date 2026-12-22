@@ -11,6 +11,7 @@ import type { Assembly, SimCircuit } from './fromCircuit.ts';
 import { parseKicadFootprint } from './kicadFootprint.ts';
 import { CATEGORIES, PARTS } from './library/index.ts';
 import { connectPins, makeComponent, renameNet, setPinNet, type PinRef } from './netlist.ts';
+import { buildCustomBoard, type CustomBoard } from './simulate.ts';
 import { TEMPLATES } from './templates.ts';
 import { zip } from './zip.ts';
 import BoardView, { type Focus, type Selection, type Tool, type Visibility } from './BoardView.tsx';
@@ -39,7 +40,7 @@ function download(name: string, data: string | Uint8Array, type: string) {
 interface History { past: Design[]; now: Design; future: Design[] }
 type Dialog = { kind: 'new' } | { kind: 'simulator' } | { kind: 'bom'; lines: ImportedLine[]; file: string } | { kind: 'export' } | null;
 
-export default function PcbDesigner({ active, getCircuit, onBack }: { active: boolean; getCircuit: () => SimCircuit | null; onBack: () => void }) {
+export default function PcbDesigner({ active, getCircuit, onBack, onSimulate }: { active: boolean; getCircuit: () => SimCircuit | null; onBack: () => void; onSimulate: (board: CustomBoard) => void }) {
   const [history, setHistory] = useState<History>(() => ({ past: [], now: initialDesign(), future: [] }));
   const design = history.now;
   const [tool, setTool] = useState<Tool>('select');
@@ -206,7 +207,7 @@ export default function PcbDesigner({ active, getCircuit, onBack }: { active: bo
     <div className="pcb-app">
       <div className="toolbar">
         <button className="btn" style={{ background: '#4b5563' }} onClick={onBack} title="Back to the simulator">← Simulator</button>
-        <div className="brand" style={{ marginRight: 0 }}>PCB designer</div>
+        <div className="brand app-name" style={{ marginRight: 0 }}>PCB designer</div>
         <button className="btn" style={{ background: '#4b5563' }} onClick={() => setDialog({ kind: 'new' })}>New…</button>
         <label className="btn" style={{ background: '#4b5563' }}>Open<input type="file" accept=".json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) openProject(f); e.target.value = ''; }} /></label>
         <button className="btn" style={{ background: '#4b5563' }} onClick={() => download(`${fileName}.pcb.json`, writeDesign(design), 'application/json')}>Save</button>
@@ -216,6 +217,7 @@ export default function PcbDesigner({ active, getCircuit, onBack }: { active: bo
         <button className="btn" onClick={async () => { const placed = await runArrange(); edit(() => placed); setStatus('Parts arranged. The tracks were cleared: use Autoroute'); }} disabled={!design.components.length} title="Place the parts automatically (locked ones stay)">Arrange</button>
         <button className="btn" onClick={() => runRouter(false)} title="Draw all the tracks again from scratch">Autoroute</button>
         <button className="btn" onClick={() => runRouter(true)} disabled={!missing} title="Keep your tracks and draw only what is missing">Route missing</button>
+        <button className="btn" style={{ background: '#7c3aed' }} onClick={() => onSimulate(buildCustomBoard(design, analysis))} disabled={!design.components.length} title="Run a sketch on this board, with its real circuit">Simulate</button>
         <button className="btn" style={{ background: '#15803d' }} onClick={() => setDialog({ kind: 'export' })}>Export…</button>
       </div>
 

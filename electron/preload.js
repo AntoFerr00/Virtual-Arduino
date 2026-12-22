@@ -7,8 +7,10 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  compileAndRun: (code, board) => ipcRenderer.invoke('compile-and-run', code, board),
+  compileAndRun: (code, board, hold) => ipcRenderer.invoke('compile-and-run', code, board, hold),
   stopRun: () => ipcRenderer.invoke('stop-run'),
+  haltSketch: () => ipcRenderer.send('halt-sketch'),
+  startSketch: () => ipcRenderer.send('start-sketch'),
   sendInput: (msg) => ipcRenderer.send('send-input', msg),
   // Both return an unsubscribe function
   onConsoleOutput: (callback) => subscribe('console-output', callback),

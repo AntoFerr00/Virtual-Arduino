@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import type { ExternalComponent } from './App';
 import type { CompResult, SimOutput, SimWarning } from './circuit/simulator';
-import { LED_COLORS, LED, RESISTOR_P_MAX, POT_P_MAX, BJT, DIODE, LIPO, ESC, IMU, ELRS, SERVO_MODELS, servoOf, SERVO_PULSE, lipoOf, FSR, NEOPIXEL, VIBRO } from './circuit/components';
+import { LED_COLORS, LED, RESISTOR_P_MAX, POT_P_MAX, BJT, LIPO, ESC, IMU, ELRS, SERVO_MODELS, servoOf, SERVO_PULSE, lipoOf, FSR, NEOPIXEL, VIBRO, USB, CHARGER, diodeOf, mosfetOf, regulatorOf } from './circuit/components';
 import { formatSI } from './circuit/units';
 import { WIRE_COLORS } from './wireColors';
+import type { CustomBoard } from './pcb/simulate.ts';
+import type { PcbComponent } from './pcb/types.ts';
 
 const VALUE_LABEL: Partial<Record<string, string>> = {
   Resistor: 'Resistance',
@@ -25,10 +27,20 @@ const EXTRA_ROWS: Record<string, [label: string, format: (v: number) => string]>
   force: ['Force', v => (v > 0 ? `${v < 1 ? `${Math.round(v * 1000)} g` : `${v} kg`}` : 'released')],
   rfsr: ['Sensor resistance', v => (v >= FSR.rOpen ? 'open (> 10 MΩ)' : formatSI(v, 'Ω'))],
   lit: ['Lit pixels', v => `${v} / ${NEOPIXEL.count}`],
+  vin: ['Input', v => formatSI(v, 'V')],
+  vgs: ['Gate voltage', v => formatSI(v, 'V')],
 };
 
 // Ratings that depend on the part's value.
 function ratingOf(comp: ExternalComponent): string | undefined {
+  if (comp.type === 'Pixel') return `WS2812B — ${NEOPIXEL.vMin}–${NEOPIXEL.vMax} V, DIN high above ${NEOPIXEL.vihRatio} × VDD. Driven with Adafruit_NeoPixel; DOUT feeds the next one.`;
+  if (comp.type === 'UsbPort') return `USB 5 V, ${formatSI(USB.iMax, 'A')} at most (simulated)`;
+  if (comp.type === 'Regulator') { const m = regulatorOf(comp.value); return `${m.vOut} V, ${formatSI(m.iMax, 'A')} max, input up to ${m.vInMax} V`; }
+  if (comp.type === 'Charger') return `${CHARGER.vOut} V cell, 1000 V / R(PROG), ${formatSI(CHARGER.iMax, 'A')} max`;
+  if (comp.type === 'Mosfet') { const m = mosfetOf(comp.value); return `${comp.value}, ${m.p ? 'P' : 'N'} channel — ${formatSI(m.iMax, 'A')}, ${formatSI(m.pMax, 'W')}, gate ±${m.vgsMax} V`; }
+  if (comp.type === 'Diode') return `${comp.value || '1N4007'} — ${formatSI(diodeOf(comp.value).iMax, 'A')}`;
+  if (comp.spec?.pMax && comp.type === 'Resistor') return formatSI(comp.spec.pMax, 'W');
+  if (comp.spec?.pMax && comp.type === 'Transistor') return `NPN 2222A — Ic ${formatSI(BJT.icMax, 'A')}, ${formatSI(comp.spec.pMax, 'W')}`;
   if (comp.type === 'Servo') {
     const m = servoOf(comp.value);
     return `${m.label} — ${m.vMin}–${m.vMax} V supply; signal ${SERVO_PULSE.minUs}–${SERVO_PULSE.maxUs} µs pulses at 50 Hz (with ledcAttach / ESP32Servo), PWM duty with analogWrite`;
@@ -45,7 +57,6 @@ const RATINGS: Partial<Record<string, string>> = {
   Resistor: `${formatSI(RESISTOR_P_MAX, 'W')}`,
   Potentiometer: `${formatSI(POT_P_MAX, 'W')}`,
   Transistor: `NPN 2N2222A — Ic ${formatSI(BJT.icMax, 'A')}, ${formatSI(BJT.pMax, 'W')}`,
-  Diode: `1N4007 — ${formatSI(DIODE.iMax, 'A')}`,
   OLED: 'SSD1306 module — 3–5.5 V supply',
   FSR: `FSR 402 — open (> 10 MΩ) when released, ≈ 16 kΩ at 100 g, ≈ 2 kΩ at 1 kg, ≈ 250 Ω at 10 kg; ≈ ${formatSI(FSR.iMax, 'A')} max. Read it through a divider (10 kΩ to GND). Hold the mouse on the disc to press it.`,
   NeoPixel: `WS2812B-2020 × ${NEOPIXEL.count} — ${NEOPIXEL.vMin}–${NEOPIXEL.vMax} V, ≈ ${formatSI(NEOPIXEL.iIdle, 'A')} per pixel idle, up to ${formatSI(NEOPIXEL.iChannel * 3, 'A')} per pixel at full white; DIN high above ${NEOPIXEL.vihRatio} × VDD. Driven with Adafruit_NeoPixel.`,
@@ -60,8 +71,10 @@ const RATINGS: Partial<Record<string, string>> = {
 const row: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' };
 const input: React.CSSProperties = { background: '#111', color: '#fff', border: '1px solid #555', padding: '6px 8px', borderRadius: 4, outline: 'none' };
 
-export function PropertiesPanel({ comp, name, result, onValue, onReplace, onDelete, onClose }: {
+export function PropertiesPanel({ comp, name, result, soldered, onEdit, onValue, onReplace, onDelete, onClose }: {
   comp: ExternalComponent;
+  soldered?: PcbComponent; // part of a designed board: its value belongs to the design
+  onEdit: () => void;
   name: string;
   result?: CompResult;
   onValue: (value: string) => void;
@@ -69,7 +82,7 @@ export function PropertiesPanel({ comp, name, result, onValue, onReplace, onDele
   onDelete: () => void;
   onClose: () => void;
 }) {
-  const valueLabel = VALUE_LABEL[comp.type];
+  const valueLabel = soldered ? undefined : VALUE_LABEL[comp.type];
   const showMeasures = result && comp.type !== 'Breadboard' && !comp.damaged;
   return (
     <div style={{
@@ -99,7 +112,8 @@ export function PropertiesPanel({ comp, name, result, onValue, onReplace, onDele
           <input type="text" value={comp.value || ''} onChange={e => onValue(e.target.value)} style={input} />
         </label>
       )}
-      {comp.type === 'LED' && (
+      {soldered && <div style={{ fontSize: 12, color: '#ccc' }}>{soldered.value}{result?.status ? <> — <b>{result.status}</b></> : null}</div>}
+      {comp.type === 'LED' && !soldered && (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
           Colour
           <select value={comp.value || 'red'} onChange={e => onValue(e.target.value)} style={input}>
@@ -136,12 +150,48 @@ export function PropertiesPanel({ comp, name, result, onValue, onReplace, onDele
       )}
       {ratingOf(comp) && <div style={{ fontSize: 11, color: '#888' }}>Rating: {ratingOf(comp)}</div>}
 
-      <button
+      {soldered ? (
+        <button style={{ width: '100%', padding: 10, background: '#15803d', color: 'white', border: 'none', borderRadius: 4, cursor: 'pointer' }} onClick={onEdit}>
+          Change it in the PCB designer
+        </button>
+      ) : <button
         style={{ width: '100%', padding: 10, background: '#cc0000', color: 'white', border: 'none', borderRadius: 4, cursor: 'pointer' }}
         onClick={onDelete}
       >
         Delete Component
-      </button>
+      </button>}
+    </div>
+  );
+}
+
+// The designed board on the bench: what it is doing, its USB cable, and what the simulation assumes.
+export function CustomBoardPanel({ board, soldered, sim, onState, onComplete, onEdit }: {
+  board: CustomBoard;
+  soldered: ExternalComponent[];
+  sim: SimOutput | null;
+  onState: (id: string, value: number) => void;
+  onComplete: (complete: boolean) => void;
+  onEdit: () => void;
+}) {
+  const mcu = board.electrical.mcu, status = mcu && sim?.comps[mcu.compId]?.status;
+  const small: React.CSSProperties = { padding: '4px 8px', background: '#374151', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer', fontSize: 12 };
+  return (
+    <div style={{ position: 'absolute', top: 118, left: 10, zIndex: 10, width: 250, maxHeight: '45%', overflowY: 'auto', background: 'rgba(20,20,20,0.88)', border: '1px solid #444', borderRadius: 6, padding: 10, color: '#ddd', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 7 }}>
+      <b style={{ color: '#fff' }}>{board.name}</b>
+      {mcu ? <div>{mcu.name}: <b style={{ color: status?.startsWith('running') ? '#4ade80' : '#fbbf24' }}>{status ?? '…'}</b></div> : board.chip && <div>{board.chip}, powered from its own USB</div>}
+      {soldered.filter(c => c.type === 'UsbPort').map(c => (
+        <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>{c.name}: USB cable</span>
+          <button style={small} onClick={() => onState(c.id, c.state > 0 ? 0 : 1)}>{c.state > 0 ? 'Unplug' : 'Plug in'}</button>
+        </div>
+      ))}
+      {board.missing > 0 && (
+        <label style={{ color: '#fbbf24', cursor: 'pointer' }}>
+          <input type="checkbox" checked={board.complete} onChange={e => onComplete(e.target.checked)} /> Simulate the {board.missing} connection{board.missing > 1 ? 's' : ''} without a track as if routed
+        </label>
+      )}
+      {board.notes.map(n => <div key={n} style={{ color: '#fbbf24' }}>{n}</div>)}
+      <button style={{ ...small, background: '#15803d' }} onClick={onEdit}>Change the board</button>
     </div>
   );
 }
@@ -225,7 +275,7 @@ export function WarningsPanel({ warnings, onSelect }: { warnings: SimWarning[]; 
 export function visualSignature(out: SimOutput): string {
   const parts: string[] = [];
   for (const [id, r] of Object.entries(out.comps)) {
-    parts.push(`${id}:${Math.round((r.brightness ?? 0) * 40)}:${Math.round((r.speed ?? 0) * 20)}:${r.sounding ? 1 : 0}:${r.powered ? 1 : 0}:${r.angle ?? ''}:${r.pixels?.join(',') ?? ''}:${r.extra?.rfsr ?? ''}`);
+    parts.push(`${id}:${Math.round((r.brightness ?? 0) * 40)}:${Math.round((r.speed ?? 0) * 20)}:${r.sounding ? 1 : 0}:${r.powered ? 1 : 0}:${r.angle ?? ''}:${r.pixels?.join(',') ?? ''}:${r.extra?.rfsr ?? ''}:${r.status ?? ''}`);
   }
   for (const w of out.warnings) parts.push(w.key);
   for (const b of out.burnt) parts.push(`burnt:${b.id}`);

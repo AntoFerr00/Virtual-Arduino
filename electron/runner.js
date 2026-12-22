@@ -12,6 +12,11 @@ const BOARDS = {
   unoq: { name: 'Arduino UNO Q', flags: [] },
   nanoesp32: { name: 'Arduino Nano ESP32', flags: ['-DBOARD_NANO_ESP32'] },
   xiaoc3: { name: 'Seeed Studio XIAO ESP32C3', flags: ['-DBOARD_XIAO_ESP32C3'] },
+  // Bare microcontrollers, on boards made in the PCB designer
+  esp32s3: { name: 'ESP32-S3', flags: ['-DBOARD_ESP32S3'] },
+  esp32c3: { name: 'ESP32-C3', flags: ['-DBOARD_ESP32C3'] },
+  esp32: { name: 'ESP32', flags: ['-DBOARD_ESP32'] },
+  atmega328p: { name: 'ATmega328P', flags: ['-DBOARD_ATMEGA328P'] },
 };
 
 // Each app / dev server builds in its own folder. Two of them started from the same checkout
@@ -37,18 +42,76 @@ function pruneOldBuilds() {
 // onConsole(text): build log / Serial output; onIpc(msg): IPC_MSG events from the sketch.
 function createRunner({ onConsole, onIpc }) {
   let runnerProcess = null;
+  let program = null; // last sketch compiled: { exeFile, board }
   pruneOldBuilds();
 
+  let compiling = null; // g++ process, while a sketch is being compiled
+
   function stop() {
+    if (compiling) { // Stop pressed before the sketch started: it must not start afterwards
+      compiling.cancelled = true;
+      compiling.kill();
+      compiling = null;
+    }
     if (!runnerProcess) return false;
     runnerProcess.kill();
     runnerProcess = null;
     return true;
   }
 
-  // board: 'unoq' (default), 'nanoesp32' or 'xiaoc3'; selects the pin map and APIs of the mock core.
-  function compileAndRun(code, board = 'unoq') {
+  // The simulated microcontroller lost its supply or is held in reset: end the sketch quietly.
+  function halt() {
+    if (runnerProcess) runnerProcess.quiet = true;
     stop();
+  }
+
+  // Starts the compiled sketch from the beginning, as a power-up or a reset does.
+  function start() {
+    if (!program) return false;
+    halt();
+    const { exeFile, board } = program;
+    // ARDUINO_VIRTUAL_NVS: the Preferences store, one file per board for this app session.
+    const proc = spawn(exeFile, [], {
+      env: { ...process.env, ARDUINO_VIRTUAL_IPC: '1', ARDUINO_VIRTUAL_NVS: path.join(BUILD_DIR, `nvs-${board}.txt`) }
+    });
+    runnerProcess = proc;
+
+    let pendingLine = '';
+    proc.stdout.on('data', (data) => {
+      if (proc.quiet) return;
+      // The mock core sends IPC messages via stdout in a special format;
+      // everything else is Serial output.
+      // A chunk can end mid-line: keep the tail until the rest of the line arrives.
+      const lines = (pendingLine + data.toString()).split('\n');
+      pendingLine = lines.pop();
+      for (const rawLine of lines) {
+        const line = rawLine.replace(/\r$/, '');
+        if (line.startsWith('IPC_MSG:')) {
+          try {
+            onIpc(JSON.parse(line.substring(8)));
+          } catch (e) {}
+        } else if (line) {
+          onConsole(line + '\n');
+        }
+      }
+    });
+
+    proc.stderr.on('data', (data) => {
+      if (!proc.quiet) onConsole('[ERROR] ' + data.toString() + '\n');
+    });
+
+    proc.on('close', (exitCode) => {
+      if (runnerProcess === proc) runnerProcess = null;
+      if (!proc.quiet) onConsole(`> Process exited with code ${exitCode}\n`);
+    });
+    return true;
+  }
+
+  // board: a key of BOARDS; selects the pin map and APIs of the mock core.
+  // hold: only compile. start() then runs the sketch once the simulated board is powered.
+  function compileAndRun(code, board = 'unoq', hold = false) {
+    stop();
+    program = null;
     fs.mkdirSync(BUILD_DIR, { recursive: true });
     const target = BOARDS[board] ?? BOARDS.unoq;
 
@@ -78,6 +141,7 @@ function createRunner({ onConsole, onIpc }) {
         ...(process.platform === 'win32' ? ['-static', '-lws2_32'] : ['-pthread']),
       ]);
 
+      compiling = compiler;
       let compileError = '';
       compiler.stderr.on('data', (data) => {
         compileError += data.toString();
@@ -89,48 +153,17 @@ function createRunner({ onConsole, onIpc }) {
       });
 
       compiler.on('close', (exitCode) => {
+        if (compiler.cancelled) { resolve({ success: false, cancelled: true }); return; }
+        compiling = null;
         if (exitCode !== 0) {
           onConsole(`Compilation failed:\n${compileError}`);
           resolve({ success: false, error: compileError });
           return;
         }
 
-        onConsole('> Compilation successful. Running...\n');
-
-        // ARDUINO_VIRTUAL_NVS: the Preferences store, one file per board for this app session.
-        const proc = spawn(exeFile, [], {
-          env: { ...process.env, ARDUINO_VIRTUAL_IPC: '1', ARDUINO_VIRTUAL_NVS: path.join(BUILD_DIR, `nvs-${board}.txt`) }
-        });
-        runnerProcess = proc;
-
-        let pendingLine = '';
-        proc.stdout.on('data', (data) => {
-          // The mock core sends IPC messages via stdout in a special format;
-          // everything else is Serial output.
-          // A chunk can end mid-line: keep the tail until the rest of the line arrives.
-          const lines = (pendingLine + data.toString()).split('\n');
-          pendingLine = lines.pop();
-          for (const rawLine of lines) {
-            const line = rawLine.replace(/\r$/, '');
-            if (line.startsWith('IPC_MSG:')) {
-              try {
-                onIpc(JSON.parse(line.substring(8)));
-              } catch (e) {}
-            } else if (line) {
-              onConsole(line + '\n');
-            }
-          }
-        });
-
-        proc.stderr.on('data', (data) => {
-          onConsole('[ERROR] ' + data.toString() + '\n');
-        });
-
-        proc.on('close', (exitCode) => {
-          if (runnerProcess === proc) runnerProcess = null;
-          onConsole(`> Process exited with code ${exitCode}\n`);
-        });
-
+        onConsole(`> Compilation successful.${hold ? '' : ' Running...'}\n`);
+        program = { exeFile, board };
+        if (!hold) start();
         resolve({ success: true });
       });
     });
@@ -142,7 +175,7 @@ function createRunner({ onConsole, onIpc }) {
     }
   }
 
-  return { compileAndRun, stop, sendInput };
+  return { compileAndRun, start, halt, stop, sendInput };
 }
 
 module.exports = { createRunner };

@@ -93,12 +93,29 @@ The green **PCB Designer** button opens a two-layer board editor, to design your
 3. **Place** the parts by hand (`R` rotates, `F` flips to the other side) or with **Arrange**.
 4. **Route** by hand (`X`; `V` adds a via, `/` changes the bend, `Esc` stops) or with **Autoroute**. **Route missing** keeps the tracks you have drawn.
 5. Read the **Checks**: short circuits, clearances, missing connections, unconnected supply pins, copper too close to the edge or to an antenna, overlapping parts.
-6. Fill in the **Bill of materials** (part numbers, supplier codes, prices) and look at the board in **3D**.
-7. **Export** the Gerber and drill files (zip), the BOM, and the assembly BOM and pick-and-place files in the JLCPCB format.
+6. **Simulate** the board and try your sketch on it (see below).
+7. Fill in the **Bill of materials** (part numbers, supplier codes, prices) and look at the board in **3D**.
+8. **Export** the Gerber and drill files (zip), the BOM, and the assembly BOM and pick-and-place files in the JLCPCB format.
 
-Limits: two copper layers, no schematic sheet, rectangular boards, and the board you design is not simulated. The checks cover geometry and connections, not whether the circuit itself is right. Before ordering, look at the files in the manufacturer's viewer and, for assembly, check the orientation of every part. The ESP32-S3 template passes the checks but has not been built and tested.
+### Simulating your board
 
-`npm test` runs the tests of the PCB engine (Node.js 23.6 or later). `npm run pcb:library` rebuilds the footprint library.
+![A designed board in the simulator](PCB-Simulation.png)
+
+**Simulate** puts the board on the simulator's bench, with a first sketch that uses the LED and the button it finds on it.
+
+- **The sketch** is compiled for the microcontroller on the board: ESP32-S3-WROOM-1, ESP32-C3-WROOM-02, ESP32-WROOM-32E or ATmega328P, or a Nano ESP32, XIAO ESP32C3 or UNO (shield). On the bare chips, pins are GPIO numbers (`digitalWrite(21, HIGH)` for IO21); on the ATmega328P they are the UNO ones.
+- **The power** is simulated too. A bare chip runs only if USB or a battery, the regulator and EN / RESET give it what it needs. Unplugging the USB cable stops the sketch, the reset button restarts it, and holding BOOT during a reset enters download mode.
+- **The parts** have their own electrical model, with the ratings of their package: resistors, capacitors, LEDs, WS2812B, diodes, BJTs, MOSFETs, regulators, LiPo charger, fuse, buttons, switches, trimmers, buzzer. Click one to see its voltage and current. Hold a button to press it; click a trimmer, a switch or the USB connector to work it.
+- **The connections** are your copper. Connections that still have no track are simulated as if routed; untick the box to see what the board would do as it is drawn now. Copper of two nets that touches is a short circuit.
+- **External parts** wire to the pads of the headers and connectors. Connectors that name their part (a LiPo socket, or the servo and display connectors made by *From simulator*) get it automatically.
+
+The circuit you had on the bench comes back when you choose another main board. **Save Circuit** saves the designed board together with what is wired to it.
+
+Not simulated: track resistance, the decoupling a real chip needs, crystals, USB data, Wi-Fi / Bluetooth, and generic or imported parts (they count as an open circuit; the simulator lists them). A second microcontroller on the same board does not run.
+
+Limits: two copper layers, no schematic sheet, rectangular boards. The checks cover geometry and connections, not whether the circuit itself is right: the simulation helps with that, but it does not replace a prototype. Before ordering, look at the files in the manufacturer's viewer and, for assembly, check the orientation of every part. The ESP32-S3 template passes the checks but has not been built and tested.
+
+`npm test` runs the tests of the PCB engine and of its simulation (Node.js 23.6 or later). `npm run pcb:library` rebuilds the footprint library.
 
 ## 🤝 Contributing
 

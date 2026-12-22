@@ -8,10 +8,11 @@ import nanoEsp32Example from '../esp_test.ino?raw';
 import xiaoExample from '../xiao_webshooter.ino?raw';
 
 export type BoardId = 'unoq' | 'nanoesp32' | 'xiaoc3';
+export const CUSTOM_BOARD = 'custom'; // the board designed in the PCB designer
 
 // A main board: what the sketch is compiled for and what the circuit is wired to.
 export interface BoardDef {
-  id: BoardId;
+  id: BoardId | typeof CUSTOM_BOARD;
   name: string;
   electrical: BoardElectrical;
   pins: BoardPin[];

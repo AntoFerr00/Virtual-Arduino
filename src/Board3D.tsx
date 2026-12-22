@@ -6,6 +6,7 @@ import { useDrag } from '@use-gesture/react';
 import { ExternalComponent, Wire } from './App';
 import { SILK_FONT, Glow } from './UnoQBoard';
 import type { BoardDef } from './boards';
+import type { CustomBoard } from './pcb/simulate.ts';
 import type { SimOutput, CompResult } from './circuit/simulator';
 import { parseValue } from './circuit/units';
 import { ESC, escOf, lipoOf, fsrForceOf, NEOPIXEL, LINEAR_SERVO_STROKE_MM } from './circuit/components';
@@ -32,6 +33,10 @@ interface Board3DProps {
   onWireSelect?: (wireId: string | null) => void;
   onComponentSelect?: (id: string | null) => void;
   selectedCompId?: string | null;
+  // Board made in the PCB designer: its data and the state of its soldered parts
+  custom?: CustomBoard | null;
+  soldered?: ExternalComponent[];
+  onSolderedState?: (id: string, value: number) => void;
 }
 
 // Reusable hook for dragging components

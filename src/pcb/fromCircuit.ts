@@ -14,7 +14,7 @@ const AK = { A: '2', K: '1' };
 const same = (...pins: string[]) => Object.fromEntries(pins.map(p => [p, p]));
 const seq = (...pins: string[]) => Object.fromEntries(pins.map((p, i) => [p, String(i + 1)]));
 
-function mapPart(c: ExternalComponent, smd: boolean): Mapping[] {
+export function mapPart(c: ExternalComponent, smd: boolean): Mapping[] {
   const value = (c.value ?? '').replace(/[µμ]/g, 'u').replace(/\s*Ω$/, '').trim();
   switch (c.type) {
     case 'Resistor': return [{ part: smd ? 'R-0603' : 'R-THT', pads: same('1', '2'), value }];
@@ -46,7 +46,7 @@ function mapPart(c: ExternalComponent, smd: boolean): Mapping[] {
 }
 
 const span = (from: number, count: number, firstPad: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [String(from + i), String(firstPad + i)]));
-const MAIN_BOARDS: Record<string, { part: string; pads: Record<string, string> }> = {
+export const MAIN_BOARDS: Record<string, { part: string; pads: Record<string, string> }> = {
   unoq: { part: 'UNO-SHIELD', pads: { BOOT: '1', IOREF: '2', RESET: '3', '3V3': '4', '5V': '5', GND_1: '6', GND_2: '7', VIN: '8', ...span(14, 6, 9), ...span(0, 14, 15), GND: '29', AREF: '30', 20: '31', 21: '32' } },
   nanoesp32: { part: 'NANO-ESP32', pads: { 1: '1', 0: '2', RST: '3', GND_1: '4', ...span(2, 12, 5), '3V3': '17', B0: '18', ...span(17, 8, 19), VBUS: '27', B1: '28', GND_2: '29', VIN: '30' } },
   xiaoc3: { part: 'XIAO-ESP32C3', pads: { 2: '1', 3: '2', 4: '3', 5: '4', 6: '5', 7: '6', 21: '7', 20: '8', 8: '9', 9: '10', 10: '11', '3V3': '12', GND: '13', '5V': '14' } },

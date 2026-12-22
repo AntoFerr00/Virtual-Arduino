@@ -156,6 +156,18 @@ void detachInterrupt(uint8_t interrupt) {
 // ---------------------------------------------------------------------------
 
 void pinMode(uint8_t pin, uint8_t mode) {
+    {
+        // A pull-up acts at once, but the app's answer takes a few ms: until then assume an open
+        // input, or a sketch that reads right after pinMode() sees a button press that never was.
+        static std::map<uint8_t, uint8_t> modes;
+        std::lock_guard<std::mutex> lock(pinMutex);
+        auto it = modes.find(pin);
+        if (it == modes.end() || it->second != mode) {
+            modes[pin] = mode;
+            if (mode == INPUT_PULLUP) pinStates[pin] = HIGH;
+            if (mode == INPUT_PULLDOWN) pinStates[pin] = LOW;
+        }
+    }
     emitIpc("{\"action\":\"pinMode\",\"pin\":" + std::to_string(pin) + ",\"mode\":" + std::to_string(mode) + "}");
 }
 
