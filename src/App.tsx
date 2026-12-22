@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, type MutableRefObject } from 'react';
 import Editor from '@monaco-editor/react';
 import Board3D from './Board3D';
 import { BOARDS, BoardId, boardOf } from './boards';
@@ -7,6 +7,7 @@ import { PIN_MODE } from './circuit/board';
 import { DEFAULT_VALUES } from './circuit/components';
 import { PropertiesPanel, WarningsPanel, WirePanel, visualSignature, useBuzzerSound } from './CircuitPanels';
 import { endpointKind, defaultWireColor } from './wireColors';
+import type { SimCircuit } from './pcb/fromCircuit.ts';
 
 declare global {
   interface Window {
@@ -38,7 +39,8 @@ export interface Wire {
   color?: string; // insulation colour; missing in older circuit files (then picked by convention)
 }
 
-function App() {
+// circuitRef: the PCB designer reads the current circuit from here.
+function App({ circuitRef, onOpenPcb }: { circuitRef: MutableRefObject<SimCircuit | null>; onOpenPcb: () => void }) {
   // Main board: what the sketch is compiled for and what the circuit is wired to.
   const [boardId, setBoardId] = useState<BoardId>('unoq');
   const board = BOARDS[boardId];
@@ -70,6 +72,8 @@ function App() {
 
   const componentsRef = useRef<ExternalComponent[]>(components);
   useEffect(() => { componentsRef.current = components; }, [components]);
+
+  circuitRef.current = { boardId, electrical: board.electrical, pinLabel: id => board.pins.find(p => p.id === id)?.label ?? '', components, wires };
 
   // Electrical simulation state (refs: read by the simulation loop and the IPC handler)
   const [sim, setSim] = useState<SimOutput | null>(null);
@@ -452,8 +456,8 @@ function App() {
   return (
     <div className="app-container">
       <div className="toolbar">
-        <div className="brand">Virtual Arduino Simulator</div>
-        <div style={{ display: 'flex', gap: '10px', marginRight: 'auto', marginLeft: '20px' }}>
+        <div className="brand app-name">Virtual Arduino Simulator</div>
+        <div style={{ display: 'flex', gap: '10px', marginRight: 'auto' }}>
           <select
             title="Main board: the sketch is compiled for it and the circuit is wired to it"
             value={boardId}
@@ -506,6 +510,7 @@ function App() {
           </select>
         </div>
         <div style={{ display: 'flex', gap: '10px' }}>
+          <button className="btn" style={{ background: '#15803d' }} onClick={onOpenPcb} title="Design a printed circuit board, from this circuit or from scratch">PCB Designer</button>
           <button className="btn" onClick={handleSaveFile}>Save Code</button>
           <label className="btn" style={{ margin: 0, cursor: 'pointer' }}>
             Upload Code
