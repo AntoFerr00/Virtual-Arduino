@@ -1,0 +1,9 @@
+Reference;Value;Footprint;Qty;Manufacturer Part Number;LCSC;Price
+"R1, R2, R3";10k;Resistor_SMD:R_0603_1608Metric;3;;C25804;0,002
+C1-C4;100nF;0603;4;;;0.01
+U1;ESP32-C3-WROOM-02-N4;ESP32-C3-WROOM-02;1;ESP32-C3-WROOM-02-N4;;2.5
+U2;AMS1117-3.3;SOT-223;1;;;
+D1;LED red;LED_0805;1;;;
+J1;Conn_01x04;PinHeader_1x04;1;;;
+X9;Strange thing;weird;1;ABC123;;
+R9;1k;R_2512_6332Metric;1;;;

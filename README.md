@@ -26,6 +26,7 @@ A powerful, interactive 3D Arduino simulator built with React Three Fiber and El
   - ESP32 sketches can use `analogReadMilliVolts()`, `analogReadResolution()`, `ledcAttach()`/`ledcWrite()` (and the 2.x `ledcSetup`/`ledcAttachPin`), `Serial.printf()`, `attachInterrupt()`, `String`, `map()`, `constrain()`, `random()` and `tone()`, plus the mock libraries `ESP32Servo.h`, `Adafruit_NeoPixel.h` and `Preferences.h` (kept in a file for as long as the app runs, so values survive Stop / Run like flash). Wi-Fi/Bluetooth are not simulated.
 - **Coloured jumper wires**: wires are coloured by convention when you draw them (black = GND, red = 5 V, orange = 3.3 V, other colours for signals). Click a wire to recolour it or delete it.
 - **Real-time Compilation & Simulation**: Your sketch is compiled with g++ against a mock Arduino core and runs as a native process, exchanging pin states with the circuit simulation. This works both in the desktop app and in the browser. Click a virtual button, and your C++ `digitalRead` catches it instantly!
+- **PCB Designer**: turn a circuit, a BOM or an idea into a board you can have made (see [below](#-pcb-designer)).
 - **Save & Load Functionality**: Easily save your code (`.ino`) and your physical circuit configurations (`.json`) and share them with others.
 
 ## 🚀 Tech Stack
@@ -77,6 +78,28 @@ Before running this project, ensure you have [Node.js](https://nodejs.org/) inst
    - **Nano ESP32**: `esp_test.ino` with `esp_test.json`. Loading the circuit also selects the board. A button on D4, a PWM-dimmed LED on D5, and a potentiometer on A0 powered from 3V3 (never 5 V on an ESP32 pin).
    - **XIAO ESP32C3**: `xiao_webshooter.ino` (the board's default sketch) with `xiao_webshooter.json`, the wrist-mounted web shooter. A 1S 200 mAh LiPo behind a slide switch feeds a flat 1.5 g linear servo (signal on D10) that opens a pinch valve through a 3:1 bell crank, an 8-pixel WS2812B strip (DIN on D4 through 330 Ω) showing the battery and fluid gauges, and a coin vibration motor (NPN on D3, with a flyback diode). Hold the FSR (D1, 10 kΩ to GND) to fire; the button on D5 changes mode (continuous, burst, single shot) and, held for 1.5 s, refills the cartridge; a 100k/100k divider on D2 reads the battery.
 
+## 🟩 PCB Designer
+
+![PCB Designer](PCB-Designer.png)
+
+The green **PCB Designer** button opens a two-layer board editor, to design your own board instead of using an off-the-shelf one.
+
+1. **Start** from one of these:
+   - **From simulator**: the circuit you wired becomes a board with the same connections, with surface-mount or through-hole parts. Breadboards disappear, and motors, displays and batteries become connectors.
+   - **Import BOM**: a CSV with columns such as Reference, Value, Footprint, Quantity, MPN and Price. You check the part matched to each line; a line without a match is left to you. A BOM has no connections, so you add them afterwards.
+   - **New…**: an empty board, an ESP32-S3 board with USB-C, or an Arduino UNO shield.
+   - The **Parts** list: 80+ real footprints from the KiCad libraries. You can also import any `.kicad_mod` file.
+2. **Connect** the pins (`C`), or type net names in the pin table of a part.
+3. **Place** the parts by hand (`R` rotates, `F` flips to the other side) or with **Arrange**.
+4. **Route** by hand (`X`; `V` adds a via, `/` changes the bend, `Esc` stops) or with **Autoroute**. **Route missing** keeps the tracks you have drawn.
+5. Read the **Checks**: short circuits, clearances, missing connections, unconnected supply pins, copper too close to the edge or to an antenna, overlapping parts.
+6. Fill in the **Bill of materials** (part numbers, supplier codes, prices) and look at the board in **3D**.
+7. **Export** the Gerber and drill files (zip), the BOM, and the assembly BOM and pick-and-place files in the JLCPCB format.
+
+Limits: two copper layers, no schematic sheet, rectangular boards, and the board you design is not simulated. The checks cover geometry and connections, not whether the circuit itself is right. Before ordering, look at the files in the manufacturer's viewer and, for assembly, check the orientation of every part. The ESP32-S3 template passes the checks but has not been built and tested.
+
+`npm test` runs the tests of the PCB engine (Node.js 23.6 or later). `npm run pcb:library` rebuilds the footprint library.
+
 ## 🤝 Contributing
 
 Contributions, issues, and feature requests are welcome! Feel free to check the [issues page](https://github.com/yourusername/virtual-arduino/issues).
@@ -84,3 +107,5 @@ Contributions, issues, and feature requests are welcome! Feel free to check the 
 ## 📝 License
 
 This project is licensed under the MIT License.
+
+The PCB footprints in `src/pcb/library` come from the KiCad libraries and are licensed under CC-BY-SA 4.0 with an exception for the boards you design: see [LICENSE.md](src/pcb/library/LICENSE.md).
